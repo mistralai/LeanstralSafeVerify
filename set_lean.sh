@@ -26,6 +26,9 @@ echo "Updating mathlib revision in lakefile.lean..."
 if [[ "$NEW_VERSION" == "v4.9.0-rc1" ]]; then
     echo "v4.9.0-rc1, replacing with commit instead"
     export MATHLIB_VERSION="d1d1e4b72c6e009edd97cabe1d661b021fe8eeae"
+elif [[ "$NEW_VERSION" == "v4.9.0-rc2" ]]; then
+    echo "v4.9.0-rc2, replacing with commit instead"
+    export MATHLIB_VERSION="dc44afb4353b441dfdbca70458574c5b4be98b32"
 else
     export MATHLIB_VERSION=$NEW_VERSION
 fi
