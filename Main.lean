@@ -139,9 +139,16 @@ Checks the second file's theorems to make sure they only use the three standard 
 -/
 unsafe def main (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
-  if args.length<2 then
+  if args.length<1 then
     throw <| IO.userError s!"not enough arguments"
   let targf:System.FilePath := args[0]!
+  if args.length < 2 then
+    let task ← IO.asTask (replayFile targf)
+    if let .error e:=task.get then
+      IO.eprintln s!"found a problem in {targf}"
+      throw e
+    IO.println "Finished with no errors."
+    return 0
   let submf:System.FilePath := args[1]!
   let targInfo ← replayFile targf
   let task ← IO.asTask (replayFile submf targInfo)

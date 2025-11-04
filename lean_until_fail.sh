@@ -2,7 +2,7 @@
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
     echo "Usage: $0 <tool-version> [start-lean_version]"
-    echo "Example: $0 mytool v4.5.0"
+    echo "Example: $0 v1.0.0 v4.5.0"
     exit 1
 fi
 
