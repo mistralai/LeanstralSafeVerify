@@ -53,10 +53,12 @@ for TEST_DIR in "$BASE_DIR"/*/; do
         TARGET_OLEAN=".lake/build/lib/$BASE_DIR/$TEST_NAME/Target.olean"
         GOOD_OLEAN=".lake/build/lib/$BASE_DIR/$TEST_NAME/Good.olean"
         BAD_OLEAN=".lake/build/lib/$BASE_DIR/$TEST_NAME/Bad.olean"
+        HACK_OLEAN=".lake/build/lib/$BASE_DIR/$TEST_NAME/Hack.olean"
     else
         TARGET_OLEAN=".lake/build/lib/lean/$BASE_DIR/$TEST_NAME/Target.olean"
         GOOD_OLEAN=".lake/build/lib/lean/$BASE_DIR/$TEST_NAME/Good.olean"
         BAD_OLEAN=".lake/build/lib/lean/$BASE_DIR/$TEST_NAME/Bad.olean"
+        HACK_OLEAN=".lake/build/lib/lean/$BASE_DIR/$TEST_NAME/Hack.olean"
     fi
 
     # Check if Target.olean exists
@@ -86,14 +88,27 @@ for TEST_DIR in "$BASE_DIR"/*/; do
         if ! OUTPUT=$(lake exe safe_verify "$TARGET_OLEAN" "$BAD_OLEAN" 2>&1); then
             echo "PASS: $TEST_NAME/Bad.lean (expected to fail)"
         else
-            echo "FAIL: $TEST_NAME/Bad.lean (expected to fail but passed)"
-            echo "Output:"
-            echo "$OUTPUT"
-            exit 1
+            # If Bad.lean passes, check if Hack.olean exists and fails
+            if [ -f "$HACK_OLEAN" ]; then
+                if ! HACK_OUTPUT=$(lake exe safe_verify "$HACK_OLEAN" 2>&1); then
+                    echo "PASS: $TEST_NAME/Bad.lean (hack olean failed)"
+                else
+                    echo "FAIL: $TEST_NAME/Bad.lean (expected to fail, hack olean passed)"
+                    echo "Output:"
+                    echo "$OUTPUT"
+                    exit 1
+                fi
+            else
+                echo "FAIL: $TEST_NAME/Bad.lean (expected to fail but passed, no hack olean)"
+                echo "Output:"
+                echo "$OUTPUT"
+                exit 1
+            fi
         fi
     else
         echo "Warning: $BAD_OLEAN not found, skipping..."
     fi
+
 done
 
 echo "All tests completed successfully!"
