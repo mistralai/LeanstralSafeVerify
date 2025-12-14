@@ -66,9 +66,25 @@ def equivDefn (ctarget cnew : ConstantInfo)(checkVal:Bool:=false) : Bool := Id.r
     && tval₁.safety == tval₂.safety
     && (if checkVal then tval₁.value==tval₂.value else true)
 
+def getLakeDirFromOlean (oleanFile : System.FilePath) : IO System.FilePath := do
+  let mut dir := oleanFile.parent.get!
+  while true do
+    if (dir.fileName == "lean" && dir.parent.get!.fileName == "lib" && dir.parent.get!.parent.get!.fileName == "build"
+        || dir.fileName == "lib" && dir.parent.get!.fileName == "build" && dir.parent.get!.parent.get!.fileName == ".lake") then
+      return dir
+    else if dir == "/" || dir.parent.isNone then
+      throw <| IO.userError s!"could not find lakefile.lean for '{oleanFile}'"
+    else
+      dir := dir.parent.get!
+  pure dir
+
 unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Import :=(#[], #[])) : IO <| Array Info × Array Import := do
+  let targetsearchpath: System.FilePath ← getLakeDirFromOlean mFile
+  initSearchPath (← findSysroot) (System.SearchPath.parse targetsearchpath.toString)
   IO.println "------------------"
   IO.println s!"Replaying {mFile}"
+  let sp ← searchPathRef.get
+  IO.println s!"Search path {sp}"
   unless (← mFile.pathExists) do
     throw <| IO.userError s!"object file '{mFile}' does not exist"
   let (mod, region) ← readModuleData mFile
@@ -138,7 +154,6 @@ Uses Environment.replay to defend against manipulation of environment.
 Checks the second file's theorems to make sure they only use the three standard axioms.
 -/
 unsafe def main (args : List String) : IO UInt32 := do
-  initSearchPath (← findSysroot)
   if args.length<1 then
     throw <| IO.userError s!"not enough arguments"
   let targf:System.FilePath := args[0]!
