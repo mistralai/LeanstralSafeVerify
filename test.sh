@@ -91,7 +91,24 @@ for TEST_DIR in "$BASE_DIR"/*/; do
             # If Bad.lean passes, check if Hack.olean exists and fails
             if [ -f "$HACK_OLEAN" ]; then
                 if ! HACK_OUTPUT=$(lake exe safe_verify "$HACK_OLEAN" 2>&1); then
-                    echo "PASS: $TEST_NAME/Bad.lean (hack olean failed)"
+                # Test multiple repo imports (BAD_OLEAN) has to import HACK_OLEAN from ../ search path
+                    mkdir -p testtmp
+                    cp -R .lake lakefile.lean lean-toolchain lake-manifest.json Main.lean SafeVerify testtmp/
+                    cd testtmp
+                    LAKE_OUTPUT=$(lake build 2>&1)
+                    rm $HACK_OLEAN
+                    if OUTPUT=$(lake exe safe_verify "$TARGET_OLEAN" "../$BAD_OLEAN" 2>&1); then
+                        cd ..
+                        rm -rf testtmp
+                        echo "PASS: $TEST_NAME/Bad.lean (hack olean failed)"
+                    else
+                        cd ..
+                        rm -rf testtmp
+                        echo "FAIL: $TEST_NAME/Bad.lean (multi-repo test failed)"
+                        echo "Output:"
+                        echo "$OUTPUT"
+                        exit 1
+                    fi
                 else
                     echo "FAIL: $TEST_NAME/Bad.lean (expected to fail, hack olean passed)"
                     echo "Output:"
