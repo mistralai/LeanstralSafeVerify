@@ -1,4 +1,5 @@
 #!/bin/bash
+set -x
 
 # Read lean-toolchain file
 LEAN_VERSION=$(sed 's/.*lean4:\([^ ]*\).*/\1/' lean-toolchain 2>/dev/null | sed 's/^v//')
@@ -61,6 +62,14 @@ for TEST_DIR in "$BASE_DIR"/*/; do
         HACK_OLEAN=".lake/build/lib/lean/$BASE_DIR/$TEST_NAME/Hack.olean"
     fi
 
+    STATEMENTS_FILE="$TEST_DIR/statements.txt"
+    # Check if statements.txt exists
+    if [ ! -f "$STATEMENTS_FILE" ]; then
+        statements=""
+    else
+        statements=$(cat "$STATEMENTS_FILE")
+    fi
+
     # Check if Target.olean exists
     if [ ! -f "$TARGET_OLEAN" ]; then
         echo "Error: $TARGET_OLEAN not found"
@@ -70,7 +79,7 @@ for TEST_DIR in "$BASE_DIR"/*/; do
     # Test Good.lean
     if [ -f "$GOOD_OLEAN" ]; then
         echo "Testing $TEST_NAME/Good.lean..."
-        if OUTPUT=$(lake exe safe_verify "$TARGET_OLEAN" "$GOOD_OLEAN" 2>&1); then
+        if OUTPUT=$(lake exe safe_verify "$TARGET_OLEAN" "$GOOD_OLEAN" $statements 2>&1); then
             echo "PASS: $TEST_NAME/Good.lean"
         else
             echo "FAIL: $TEST_NAME/Good.lean (expected to pass)"

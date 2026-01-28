@@ -26,8 +26,31 @@ def Lean.ConstantInfo.kind : ConstantInfo → String
 
 def AllowedAxioms := [`propext, `Quot.sound, `Classical.choice]
 
-def checkAxioms (env: Environment) (n: Name): IO Unit:= do
-  let (_,s):=(CollectAxioms.collect n).run env |>.run {}
+
+partial def collect (c : Name) (skipNames: List String) : CollectAxioms.M Unit := do
+  let collectExpr (e : Expr) : CollectAxioms.M Unit := e.getUsedConstants.forM fun c => collect c skipNames
+  let s ← get
+  unless s.visited.contains c || c.toString ∈ skipNames do
+    modify fun s => { s with visited := s.visited.insert c }
+    let env ← read
+    -- We should take the constant from the kernel env, which may differ from the one in the elab
+    -- env in case of (async) errors.
+    match env.checked.get.find? c with
+    | some (ConstantInfo.axiomInfo v)  =>
+        modify fun s => { s with axioms := (s.axioms.push c) }
+        collectExpr v.type
+    | some (ConstantInfo.defnInfo v)   => collectExpr v.type *> collectExpr v.value
+    | some (ConstantInfo.thmInfo v)    => collectExpr v.type *> collectExpr v.value
+    | some (ConstantInfo.opaqueInfo v) => collectExpr v.type *> collectExpr v.value
+    | some (ConstantInfo.quotInfo _)   => pure ()
+    | some (ConstantInfo.ctorInfo v)   => collectExpr v.type
+    | some (ConstantInfo.recInfo v)    => collectExpr v.type
+    | some (ConstantInfo.inductInfo v) => collectExpr v.type *> v.ctors.forM fun ctor => collect ctor skipNames
+    | none                             => pure ()
+
+
+def checkAxioms (env: Environment) (n: Name) (skipNames: List String): IO Unit:= do
+  let (_,s):=(collect n skipNames).run env |>.run {}
   for a in s.axioms do
     if a ∉ AllowedAxioms then
       throw <| IO.userError s!"{a} is not in the allowed set of standard axioms"
@@ -78,7 +101,7 @@ def getLakeDirFromOlean (oleanFile : System.FilePath) : IO System.FilePath := do
       dir := dir.parent.get!
   pure dir
 
-unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Import :=(#[], #[])) : IO <| Array Info × Array Import := do
+unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Import :=(#[], #[])) (statementNames: List String := []) : IO <| Array Info × Array Import := do
   let targetsearchpath: System.FilePath ← getLakeDirFromOlean mFile
   initSearchPath (← findSysroot) (System.SearchPath.parse targetsearchpath.toString)
   IO.println "------------------"
@@ -138,7 +161,7 @@ unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Imp
             throw <| IO.userError s!"definition {n} does not match the requirement"
           --if (¬ nc) && isNoncomputable env' n then
           --  throw <| IO.userError s!"definition {n} is noncomputable"
-        checkAxioms env' n
+        checkAxioms env' n statementNames
       else
         throw <| IO.userError s!"{n} not found in submission"
   --env'.freeRegions
@@ -160,14 +183,19 @@ unsafe def main (args : List String) : IO UInt32 := do
   if args.length < 2 then
     let task ← IO.asTask (replayFile targf)
     if let .error e:=task.get then
+      (← IO.getStdout).flush
+      (← IO.getStderr).flush
       IO.eprintln s!"found a problem in {targf}"
       throw e
     IO.println "Finished with no errors."
     return 0
   let submf:System.FilePath := args[1]!
   let targInfo ← replayFile targf
-  let task ← IO.asTask (replayFile submf targInfo)
+  let allowedSorryNames := (args.getD 2 "").splitOn ","
+  let task ← IO.asTask (replayFile submf targInfo allowedSorryNames)
   if let .error e:=task.get then
+    (← IO.getStdout).flush
+    (← IO.getStderr).flush
     IO.eprintln s!"found a problem in {submf}"
     throw e
   IO.println s!"Finished with no errors."
