@@ -41,30 +41,13 @@ fetch_tags() {
 
 # Main script
 lean_versions=$(fetch_tags "leanprover/lean4")
-mathlib_versions=$(fetch_tags "leanprover-community/mathlib4")
 
-# Save to temporary files for comparison
-lean_file=$(mktemp)
-mathlib_file=$(mktemp)
-trap 'rm -f "$lean_file" "$mathlib_file"' EXIT
-echo "$lean_versions" > "$lean_file"
-echo "$mathlib_versions" > "$mathlib_file"
-
-# Find intersection (versions present in both)
-common_versions=$(grep -F -x -f "$lean_file" "$mathlib_file" | sort -Vr)
-
-if [ -z "$common_versions" ]; then
-    echo "No common versions found."
-    exit 1
-fi
-echo "Common versions:" 
-echo $common_versions
 
 # Filter versions if start-lean_version is provided
 filtered_versions=()
 if [ -n "$START_LEAN_VERSION" ]; then
     echo "Filtering versions ≤ $START_LEAN_VERSION..."
-    for version in $common_versions; do
+    for version in $lean_versions; do
         # Compare versions using sort -V (natural sort for versions)
         if [ "$(printf '%s\n' "$version" "$START_LEAN_VERSION" | sort -V | head -n1)" = "$version" ]; then
             filtered_versions+=("$version")
@@ -77,14 +60,14 @@ if [ -n "$START_LEAN_VERSION" ]; then
     echo "Filtered versions (≤ $START_LEAN_VERSION):"
     echo "${filtered_versions[@]}"
 else
-    filtered_versions=($common_versions)
-    echo "Testing all Lean4/Mathlib4 versions from newest to oldest."
+    filtered_versions=($lean_versions)
+    echo "Testing all Lean4 versions from newest to oldest."
 fi
 
 echo "--------------------------------------------------"
 
 for version in "${filtered_versions[@]}"; do
-    echo "Trying Lean/Mathlib version: $version"
+    echo "Trying Lean version: $version"
     if ! ./set_lean.sh "$version"; then
         echo "Failed to set Lean version $version"
         break
@@ -92,11 +75,11 @@ for version in "${filtered_versions[@]}"; do
 
     echo "Running tests for $version..."
     if ! ./test.sh; then
-        echo "Tests failed for Lean/Mathlib version $version"
+        echo "Tests failed for Lean version $version"
         exit 1
     fi
 
-    echo "Tests passed for Lean/Mathlib version $version"
+    echo "Tests passed for Lean version $version"
     tag_name="${TOOL_VERSION}-lean-${version#v}"
     # Git commit and tag
     echo "Creating git tag: $tag_name"

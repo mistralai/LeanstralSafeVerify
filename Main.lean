@@ -9,10 +9,7 @@ import Lean.CoreM
 import Lean.Replay
 import Lean.Environment
 import Lean.Util.CollectAxioms
-import Batteries.Tactic.OpenPrivate
-
 open Lean Meta Core
-open private setImportedEntries finalizePersistentExtensions from Lean.Environment
 
 def Lean.ConstantInfo.kind : ConstantInfo → String
   | .axiomInfo  _ => "axiom"
