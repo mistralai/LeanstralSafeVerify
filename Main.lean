@@ -147,6 +147,11 @@ unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Imp
 
   if target_constants.size>0 then
     for ⟨ n,ci,axs⟩ in target_constants do
+      -- Skip auto-generated constants (equation lemmas, proof auxiliaries, etc.)
+      -- whose existence and shape depend on the proof/definition strategy, not the
+      -- mathematical content.  Name.isInternalDetail covers eq_N, match_N, proof_N,
+      -- omega_N, names starting with _, and numeric components.
+      if n.isInternalDetail then continue
       if let some ci':=env'.constants.map₂.find? n then
         if ci.kind ≠ ci'.kind then
           throw <| IO.userError s!"{ci'.kind} {n} is not the same kind as the requirement {ci.kind} {n}"
