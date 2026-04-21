@@ -115,7 +115,7 @@ unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Imp
   let (mod, region) ← readModuleData mFile
   -- Make sure target imports are subseteq of new imports
   for imp in targets.snd do
-    let found := mod.imports.any fun m => m.module == imp.module && m.importAll == imp.importAll && m.isExported == imp.isExported
+    let found := mod.imports.any fun m => m.module == imp.module && m.runtimeOnly == imp.runtimeOnly
     if !found then
       throw <| IO.userError s!"{imp.module} is not imported in submission"
   --let (_, s) ← importModulesCore mod.imports
