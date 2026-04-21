@@ -70,6 +70,19 @@ for TEST_DIR in "$BASE_DIR"/*/; do
         statements=$(cat "$STATEMENTS_FILE")
     fi
 
+    FLAGS_FILE="$TEST_DIR/flags.txt"
+    if [ ! -f "$FLAGS_FILE" ]; then
+        flags=""
+    else
+        flags=$(cat "$FLAGS_FILE")
+    fi
+
+    # Skip directories without a Target.lean (e.g. unit test directories)
+    if [ ! -f "$TEST_DIR/Target.lean" ]; then
+        echo "Skipping $TEST_NAME (no Target.lean)"
+        continue
+    fi
+
     # Check if Target.olean exists
     if [ ! -f "$TARGET_OLEAN" ]; then
         echo "Error: $TARGET_OLEAN not found"
@@ -79,7 +92,7 @@ for TEST_DIR in "$BASE_DIR"/*/; do
     # Test Good.lean
     if [ -f "$GOOD_OLEAN" ]; then
         echo "Testing $TEST_NAME/Good.lean..."
-        if OUTPUT=$(lake exe safe_verify "$TARGET_OLEAN" "$GOOD_OLEAN" $statements 2>&1); then
+        if OUTPUT=$(lake exe safe_verify $flags "$TARGET_OLEAN" "$GOOD_OLEAN" $statements 2>&1); then
             echo "PASS: $TEST_NAME/Good.lean"
         else
             echo "FAIL: $TEST_NAME/Good.lean (expected to pass)"
@@ -94,7 +107,7 @@ for TEST_DIR in "$BASE_DIR"/*/; do
     # Test Bad.lean
     if [ -f "$BAD_OLEAN" ]; then
         echo "Testing $TEST_NAME/Bad.lean..."
-        if ! OUTPUT=$(lake exe safe_verify "$TARGET_OLEAN" "$BAD_OLEAN" 2>&1); then
+        if ! OUTPUT=$(lake exe safe_verify $flags "$TARGET_OLEAN" "$BAD_OLEAN" 2>&1); then
             echo "PASS: $TEST_NAME/Bad.lean (expected to fail)"
         else
             # If Bad.lean passes, check if Hack.olean exists and fails

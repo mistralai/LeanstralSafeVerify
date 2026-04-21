@@ -60,16 +60,21 @@ structure Info where
   deriving Inhabited
 
 /-
-From Lean.Environment
-Check if two theorems have the same type and name
+Check if two theorems have the same name, levelParams, and type.
+When allowNegation is true, also accepts the agent proving `¬ T`
+(the type must be exactly `Not` applied to the target type).
 -/
-def equivThm (cinfo₁ cinfo₂ : ConstantInfo) : Bool := Id.run do
+def equivThm (cinfo₁ cinfo₂ : ConstantInfo) (allowNegation : Bool := false) : Bool := Id.run do
   let .thmInfo tval₁ := cinfo₁ | false
   let .thmInfo tval₂ := cinfo₂ | false
-  return tval₁.name == tval₂.name
-    && tval₁.type == tval₂.type
+  let nameMatch := tval₁.name == tval₂.name
     && tval₁.levelParams == tval₂.levelParams
     && tval₁.all == tval₂.all
+  if !nameMatch then return false
+  if tval₁.type == tval₂.type then return true
+  if allowNegation then
+    return tval₂.type == mkApp (Expr.const ``Not []) tval₁.type
+  return false
 
 /-
 Check if two definitions have the same type and name.
@@ -98,7 +103,7 @@ def getLakeDirFromOlean (oleanFile : System.FilePath) : IO System.FilePath := do
       dir := dir.parent.get!
   pure dir
 
-unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Import :=(#[], #[])) (statementNames: List String := []) : IO <| Array Info × Array Import := do
+unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Import :=(#[], #[])) (statementNames: List String := []) (allowNegation : Bool := false) : IO <| Array Info × Array Import := do
   let targetsearchpath: System.FilePath ← getLakeDirFromOlean mFile
   initSearchPath (← findSysroot) (System.SearchPath.parse targetsearchpath.toString)
   IO.println "------------------"
@@ -156,7 +161,7 @@ unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Imp
         if ci.kind ≠ ci'.kind then
           throw <| IO.userError s!"{ci'.kind} {n} is not the same kind as the requirement {ci.kind} {n}"
         if ci'.kind=="theorem" then
-          if Not (equivThm ci ci') then
+          if Not (equivThm ci ci' allowNegation) then
             throw <| IO.userError s!"theorem {n} does not have the same type as the requirement"
         if ci'.kind=="def" then
           if Not (equivDefn ci ci' (`sorryAx ∉ axs)) then
@@ -178,11 +183,23 @@ the second file is expected to fill them.
 Uses Environment.replay to defend against manipulation of environment.
 Checks the second file's theorems to make sure they only use the three standard axioms.
 -/
+private def usage := "Usage: safe_verify [--allow-negation] <target.olean> [<submission.olean>] [<sorry_names>]"
+
 unsafe def main (args : List String) : IO UInt32 := do
-  if args.length<1 then
-    throw <| IO.userError s!"not enough arguments"
-  let targf:System.FilePath := args[0]!
-  if args.length < 2 then
+  -- Flags must come before positional arguments
+  let knownFlags := ["--allow-negation"]
+  let flags := args.takeWhile (·.startsWith "--")
+  let posArgs := args.drop flags.length
+  for f in flags do
+    if f ∉ knownFlags then
+      throw <| IO.userError s!"unknown flag '{f}'. Known flags: {knownFlags}\n{usage}"
+  let allowNegation := "--allow-negation" ∈ flags
+  if posArgs.length < 1 then
+    throw <| IO.userError s!"not enough arguments.\n{usage}"
+  if posArgs.length > 3 then
+    throw <| IO.userError s!"too many arguments.\n{usage}"
+  let targf:System.FilePath := posArgs[0]!
+  if posArgs.length < 2 then
     let task ← IO.asTask (replayFile targf)
     if let .error e:=task.get then
       (← IO.getStdout).flush
@@ -191,10 +208,10 @@ unsafe def main (args : List String) : IO UInt32 := do
       throw e
     IO.println "Finished with no errors."
     return 0
-  let submf:System.FilePath := args[1]!
+  let submf:System.FilePath := posArgs[1]!
   let targInfo ← replayFile targf
-  let allowedSorryNames := (args.getD 2 "").splitOn ","
-  let task ← IO.asTask (replayFile submf targInfo allowedSorryNames)
+  let allowedSorryNames := (posArgs.getD 2 "").splitOn ","
+  let task ← IO.asTask (replayFile submf targInfo allowedSorryNames allowNegation)
   if let .error e:=task.get then
     (← IO.getStdout).flush
     (← IO.getStderr).flush
