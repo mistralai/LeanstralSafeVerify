@@ -32,7 +32,7 @@ partial def collect (c : Name) (skipNames: List String) : CollectAxioms.M Unit :
     let env ← read
     -- We should take the constant from the kernel env, which may differ from the one in the elab
     -- env in case of (async) errors.
-    match env.checked.get.find? c with
+    match env.find? c with
     | some (ConstantInfo.axiomInfo v)  =>
         modify fun s => { s with axioms := (s.axioms.push c) }
         collectExpr v.type

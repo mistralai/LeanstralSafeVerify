@@ -4,7 +4,7 @@ open Lake DSL
 
 abbrev safeVerifyLeanOptions : Array LeanOption := #[
     ⟨`pp.unicode.fun, true⟩,
-    ⟨`autoImplicit, false⟩,
+    ⟨`autoImplicit, false⟩
 ]
 
 package «SafeVerify» where
