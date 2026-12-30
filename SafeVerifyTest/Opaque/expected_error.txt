@@ -1,0 +1,1 @@
+opaque secretFn does not match the requirement

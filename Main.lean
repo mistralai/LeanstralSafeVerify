@@ -52,6 +52,17 @@ def checkAxioms (env: Environment) (n: Name) (skipNames: List String): IO Unit:=
     if a ∉ AllowedAxioms then
       throw <| IO.userError s!"{a} is not in the allowed set of standard axioms"
 
+/-
+Check axioms in single-file verification mode.
+Rejects any non-standard axiom other than `sorryAx`, which is left to two-file
+target comparison where `<sorry_names>` specifies allowed sorried lemmas.
+-/
+def checkSingleFileAxioms (env : Environment) (n : Name) : IO Unit := do
+  let (_, s) := (collect n []).run env |>.run {}
+  for a in s.axioms do
+    if a ∉ AllowedAxioms && a ≠ `sorryAx then
+      throw <| IO.userError s!"{a} is not in the allowed set of standard axioms"
+
 structure Info where
   name: Name
   constInfo: ConstantInfo
@@ -91,6 +102,64 @@ def equivDefn (ctarget cnew : ConstantInfo)(checkVal:Bool:=false) : Bool := Id.r
     && tval₁.safety == tval₂.safety
     && (if checkVal then tval₁.value==tval₂.value else true)
 
+/-
+Check if two axioms have the same name, levelParams, type, and safety.
+-/
+def equivAxiom (ctarget cnew : ConstantInfo) : Bool := Id.run do
+  let .axiomInfo aval₁ := ctarget | false
+  let .axiomInfo aval₂ := cnew | false
+
+  return aval₁.name == aval₂.name
+    && aval₁.type == aval₂.type
+    && aval₁.levelParams == aval₂.levelParams
+    && aval₁.isUnsafe == aval₂.isUnsafe
+
+/-
+Check if two opaque declarations have the same name, levelParams, type, and safety.
+If checkVal is true, then also check their values are the same.
+-/
+def equivOpaque (ctarget cnew : ConstantInfo) (checkVal : Bool := false) : Bool := Id.run do
+  let .opaqueInfo oval₁ := ctarget | false
+  let .opaqueInfo oval₂ := cnew | false
+
+  return oval₁.name == oval₂.name
+    && oval₁.type == oval₂.type
+    && oval₁.levelParams == oval₂.levelParams
+    && oval₁.all == oval₂.all
+    && oval₁.isUnsafe == oval₂.isUnsafe
+    && (if checkVal then oval₁.value == oval₂.value else true)
+
+/-
+Check whether a `.partial` definition in `mod.constants` structurally matches
+the `._unsafe_rec` codegen auxiliary shape for a kernel-replayed `.safe` `def`
+(or mutual group of `.safe` `def`s) in `env'.constants.map₂`, and only references
+constants in `dv.all` or non-`unsafe` constants in `env'`.
+In Lean 4, genuine recursive `partial def` declarations elaborate their logical
+constant as `.opaqueInfo` rather than `.defnInfo (.safe)` and are rejected.
+Note: this is a structural `.olean` check; it does not certify compiler provenance,
+operational termination (e.g., for `partial_fixpoint`), or extensional equivalence
+of the `.partial` body against the kernel definition.
+-/
+def matchesSafeUnsafeRecSignature (env' : Environment) (dv : DefinitionVal) : Bool :=
+  match dv.name with
+  | .str baseName "_unsafe_rec" =>
+    match env'.constants.map₂.find? baseName with
+    | some (.defnInfo baseDv) =>
+      baseDv.safety == .safe
+        && dv.type == baseDv.type
+        && dv.levelParams == baseDv.levelParams
+        && dv.all == baseDv.all.map (Name.str · "_unsafe_rec")
+        && baseDv.all.all (fun bName =>
+          match env'.constants.map₂.find? bName with
+          | some (.defnInfo peerDv) => peerDv.safety == .safe
+          | _ => false)
+        && dv.value.getUsedConstants.all (fun c =>
+          c ∈ dv.all || match env'.find? c with
+            | some ci => !ci.isUnsafe
+            | none => false)
+    | _ => false
+  | _ => false
+
 def getLakeDirFromOlean (oleanFile : System.FilePath) : IO System.FilePath := do
   let mut dir := oleanFile.parent.get!
   while true do
@@ -113,7 +182,7 @@ def readBestModuleData (mFile : System.FilePath) : IO (ModuleData × Array Compa
   let some best := parts.back? | throw <| IO.userError s!"no module data found for '{mFile}'"
   return (best.1, parts.map Prod.snd)
 
-unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Import :=(#[], #[])) (statementNames: List String := []) (allowNegation : Bool := false) : IO <| Array Info × Array Import := do
+unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Import :=(#[], #[])) (statementNames: List String := []) (allowNegation : Bool := false) (checkStandalone : Bool := false) : IO <| Array Info × Array Import := do
   let targetsearchpath: System.FilePath ← getLakeDirFromOlean mFile
   initSearchPath (← findSysroot) (System.SearchPath.parse targetsearchpath.toString)
   IO.println "------------------"
@@ -135,16 +204,29 @@ unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Imp
   let env ← importModules mod.imports {} 0
   IO.println "Finished imports"
   let mut newConstants := {}
+  let mut partialDefs : Array DefinitionVal := #[]
   for name in mod.constNames, ci in mod.constants do
+    match ci with
+    | .defnInfo dv =>
+      if dv.safety == .unsafe then
+        throw <| IO.userError s!"unsafe/partial function {name} detected"
+      else if dv.safety == .partial then
+        partialDefs := partialDefs.push dv
+    | _ =>
+      if ci.isUnsafe then
+        throw <| IO.userError s!"unsafe {ci.kind} {name} detected"
     newConstants := newConstants.insert name ci
   let mut env' ← env.replay newConstants
   IO.println "Finished replay"
+  for dv in partialDefs do
+    if !matchesSafeUnsafeRecSignature env' dv then
+      throw <| IO.userError s!"unsafe/partial function {dv.name} detected"
   --env' ← setImportedEntries env' #[mod]
   --env' ← finalizePersistentExtensions env' #[mod] {}
   let ctx:={fileName:="", fileMap:=default}
   let mut ret:Array Info:= #[]
   for (n,ci) in env'.constants.map₂  do
-    if ci.kind ∈ ["theorem", "def"] then
+    if ci.kind ∈ ["theorem", "def", "axiom", "opaque"] then
       IO.println "---"
       IO.println ci.kind
       IO.println n
@@ -156,18 +238,16 @@ unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Imp
       --let nc:=isNoncomputable env' n
       --IO.println s!"noncomputable: {nc}"
       ret:=ret.push ⟨ n,ci,s.axioms⟩
-      if let .defnInfo dv := ci then
-        if dv.safety != .safe then
-          throw <| IO.userError s!"unsafe/partial function {n} detected"
   let target_constants := targets.fst
 
   if target_constants.size>0 then
     for ⟨ n,ci,axs⟩ in target_constants do
-      -- Skip auto-generated constants (equation lemmas, proof auxiliaries, etc.)
-      -- whose existence and shape depend on the proof/definition strategy, not the
-      -- mathematical content.  Name.isInternalDetail covers eq_N, match_N, proof_N,
-      -- omega_N, names starting with _, and numeric components.
-      if n.isInternalDetail then continue
+      -- Skip auto-generated `theorem` and `def` constants (equation lemmas, proof
+      -- auxiliaries, match splitters, etc.) whose existence and shape depend on the
+      -- proof/definition strategy, not the mathematical content.  Target `axiom`
+      -- and `opaque` declarations are never skipped so user declarations matching
+      -- internal-detail naming conventions remain checked.
+      if ci.kind ∈ ["theorem", "def"] && n.isInternalDetail then continue
       if let some ci':=env'.constants.map₂.find? n then
         if ci.kind ≠ ci'.kind then
           throw <| IO.userError s!"{ci'.kind} {n} is not the same kind as the requirement {ci.kind} {n}"
@@ -179,9 +259,27 @@ unsafe def replayFile (mFile : System.FilePath)(targets: Array Info × Array Imp
             throw <| IO.userError s!"definition {n} does not match the requirement"
           --if (¬ nc) && isNoncomputable env' n then
           --  throw <| IO.userError s!"definition {n} is noncomputable"
+        if ci'.kind=="axiom" then
+          if Not (equivAxiom ci ci') then
+            throw <| IO.userError s!"axiom {n} does not match the requirement"
+        if ci'.kind=="opaque" then
+          if Not (equivOpaque ci ci' (`sorryAx ∉ axs)) then
+            throw <| IO.userError s!"opaque {n} does not match the requirement"
         checkAxioms env' n statementNames
       else
         throw <| IO.userError s!"{n} not found in submission"
+  else if checkStandalone then
+    -- Deterministic priority between failure categories (non-internal local axioms,
+    -- transitive non-standard axioms on other declarations, then remaining local axioms).
+    for ⟨ n, ci, _ ⟩ in ret do
+      if ci.kind == "axiom" && !n.isInternalDetail then
+        throw <| IO.userError s!"custom axiom {n} is not allowed in single-file verification"
+    for ⟨ n, ci, _ ⟩ in ret do
+      if ci.kind != "axiom" then
+        checkSingleFileAxioms env' n
+    for ⟨ n, ci, _ ⟩ in ret do
+      if ci.kind == "axiom" then
+        throw <| IO.userError s!"custom axiom {n} is not allowed in single-file verification"
   --env'.freeRegions
   --_regionHandles.forM CompactedRegion.free
   return (ret, mod.imports)
@@ -211,7 +309,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     throw <| IO.userError s!"too many arguments.\n{usage}"
   let targf:System.FilePath := posArgs[0]!
   if posArgs.length < 2 then
-    let task ← IO.asTask (replayFile targf)
+    let task ← IO.asTask (replayFile targf (checkStandalone := true))
     if let .error e:=task.get then
       (← IO.getStdout).flush
       (← IO.getStderr).flush
