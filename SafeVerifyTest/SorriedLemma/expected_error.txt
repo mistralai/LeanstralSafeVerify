@@ -1,0 +1,1 @@
+theorem &&pp does not have the same type as the requirement
